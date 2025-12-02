@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>中文五子棋</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 自定义字体和全局样式 */
+        body {
+            font-family: 'Inter', 'Noto Sans SC', sans-serif;
+            overflow: hidden; /* 防止渐变背景导致滚动条 */
+        }
+        
+        /* 棋盘网格线 */
+        .board-grid {
+            display: grid;
+            grid-template-columns: repeat(14, 1fr);
+            grid-template-rows: repeat(14, 1fr);
+            width: 96%;
+            height: 96%;
+            position: absolute;
+            top: 2%;
+            left: 2%;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        
+        .board-cell {
+            border-right: 1px solid rgba(255, 255, 255, 0.2);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        
+        .board-cell:last-child { border-right: none; }
+        .board-grid > div:nth-last-child(-n+14) .board-cell { border-bottom: none; } /* 最后一行 */
+
+        /* 棋盘交叉点 (15x15) */
+        .intersection-grid {
+            display: grid;
+            grid-template-columns: repeat(15, 1fr);
+            grid-template-rows: repeat(15, 1fr);
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 10;
+        }
+
+        .intersection {
+            position: relative;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* 棋子样式 - 玻璃质感 */
+        .stone {
+            width: 80%;
+            height: 80%;
+            border-radius: 50%;
+            position: absolute;
+            transform: scale(0);
+            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); /* 回弹效果 */
+            border: 1px solid rgba(255, 255, 255, 0.5);
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2), inset 0 2px 4px rgba(255, 255, 255, 0.6);
+            backdrop-filter: blur(5px);
+            -webkit-backdrop-filter: blur(5px);
+        }
+
+        .stone.player-1 {
+            background-color: rgba(244, 114, 182, 0.7); /* 柔粉色 (pink-400 with opacity) */
+            transform: scale(1);
+        }
+
+        .stone.player-2 {
+            background-color: rgba(165, 180, 252, 0.7); /* 淡紫色 (indigo-300 with opacity) */
+            transform: scale(1);
+        }
+        
+        /* 获胜棋子的脉冲动画 */
+        .winning-stone {
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% {
+                transform: scale(1);
+                box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2), inset 0 2px 4px rgba(255, 255, 255, 0.6), 0 0 0 0px rgba(255, 255, 0, 0.7);
+            }
+            50% {
+                transform: scale(1.1);
+                box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3), inset 0 2px 4px rgba(255, 255, 255, 0.6), 0 0 0 10px rgba(255, 255, 0, 0);
+            }
+        }
+
+        /* 自定义加载动画 */
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #a855f7; /* purple-500 */
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        /* 响应式调整棋盘大小 */
+        @media (max-width: 1024px) {
+            /* 在平板上，布局变为垂直 */
+            #game-container {
+                flex-direction: column;
+                padding: 1rem;
+            }
+            #board-wrapper {
+                width: 100%;
+                max-width: 600px; /* 限制最大宽度 */
+                margin-bottom: 2rem;
+            }
+            #info-panel {
+                width: 100%;
+                max-width: 600px;
+                height: auto;
+                padding: 1.5rem;
+            }
+        }
+        
+        /* 隐藏数字输入框的默认箭头 */
+        input[type=number]::-webkit-inner-spin-button,
+        input[type=number]::-webkit-outer-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        input[type=number] {
+            -moz-appearance: textfield;
+        }
+
+    </style>
+</head>
+<body class="bg-gradient-to-br from-pink-200 via-purple-300 to-indigo-400 h-screen w-screen text-gray-800">
+
+    <!-- 1. 教师设置界面 (默认显示) -->
+    <div id="setup-screen" class="w-full h-full flex flex-col items-center justify-center p-6 transition-opacity duration-500">
+        <div class="bg-white/70 backdrop-blur-md rounded-2xl shadow-2xl p-8 max-w-lg w-full">
+            <h1 class="text-3xl font-bold text-center text-purple-700 mb-6">中文五子棋 - 教师设置</h1>
+            <p class="text-gray-600 mb-4 text-center">请在下方粘贴本课的中文词语（每行一个，建议20-30个）。</p>
+            <textarea id="words-input" class="w-full h-48 p-3 border border-purple-200 rounded-lg shadow-inner focus:outline-none focus:ring-2 focus:ring-purple-500" placeholder="例如：&#10;你好&#10;谢谢&#10;再见&#10;..."></textarea>
+            
+            <div id="setup-error" class="text-red-500 text-sm mt-2 hidden"></div>
+            
+            <button id="generate-btn" class="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-3 px-4 rounded-lg shadow-lg transform transition hover:scale-105 duration-300 mt-6 flex items-center justify-center space-x-2">
+                <span id="btn-text">生成棋盘并开始游戏</span>
+                <div id="loading-spinner" class="loader hidden"></div>
+            </button>
+        </div>
+    </div>
+
+    <!-- 2. 游戏对战界面 (默认隐藏) -->
+    <div id="game-screen" class="w-full h-full flex items-center justify-center p-4 lg:p-8 opacity-0 hidden transition-opacity duration-500">
+        <div id="game-container" class="flex w-full h-full max-w-7xl mx-auto">
+            
+            <!-- 左侧：棋盘区 -->
+            <div id="board-wrapper" class="flex-grow flex items-center justify-center lg:w-2/3 h-full">
+                <!-- 使用 aspect-ratio 保持棋盘为正方形 -->
+                <div id="board-container" class="relative w-full max-w-[70vh] lg:max-w-full lg:max-h-full aspect-square bg-white/30 backdrop-blur-sm rounded-2xl shadow-xl p-2 lg:p-4">
+                    <!-- 14x14 网格线 -->
+                    <div class="board-grid">
+                        <script>
+                            // 动态生成 14*14 = 196 个格子
+                            for (let i = 0; i < 196; i++) {
+                                document.write('<div class="board-cell"></div>');
+                            }
+                        </script>
+                    </div>
+                    <!-- 15x15 交叉点 (用于点击和放置棋子) -->
+                    <div id="intersection-container" class="intersection-grid">
+                        <script>
+                            // 动态生成 15*15 = 225 个交叉点
+                            for (let y = 0; y < 15; y++) {
+                                for (let x = 0; x < 15; x++) {
+                                    document.write(`<div class="intersection" data-y="${y}" data-x="${x}"></div>`);
+                                }
+                            }
+                        </script>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右侧：信息区 -->
+            <div id="info-panel" class="lg:w-1/3 lg:ml-8 h-full flex flex-col bg-white/30 backdrop-blur-sm rounded-2xl shadow-xl p-6 overflow-y-auto">
+                <h2 class="text-3xl font-bold text-center text-purple-700 mb-6">游戏信息</h2>
+                
+                <div class="bg-white/50 rounded-lg p-4 text-center shadow-md">
+                    <div class="text-sm text-gray-600 mb-1">当前回合</div>
+                    <div id="turn-indicator" class="text-2xl font-bold transition-all duration-300">
+                        <span id="turn-text" class="text-pink-600">A 队 (柔粉色)</span>
+                    </div>
+                </div>
+
+                <div class="mt-6 flex-grow">
+                    <h3 class="text-xl font-semibold text-purple-700 mb-3">游戏规则</h3>
+                    <ul class="list-disc list-inside text-gray-700 space-y-2">
+                        <li>两队轮流落子。</li>
+                        <li>点击棋盘上的空位。</li>
+                        <li>系统将朗读该位置的中文词。</li>
+                        <li>在弹窗中选择正确的英文翻译。</li>
+                        <li><strong>答对：</strong>成功落子。</li>
+                        <li><strong>答错：</strong>失去本次落子机会，必须选择 <strong>另一个</strong> 空位。</li>
+                        <li>率先连成五子（横、竖、斜）的队伍获胜！</li>
+                    </ul>
+                </div>
+
+                <button id="restart-btn" class="w-full bg-pink-500 hover:bg-pink-600 text-white font-bold py-3 px-4 rounded-lg shadow-lg transform transition hover:scale-105 duration-300 mt-6">
+                    重新开始
+                </button>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- 3. Logo -->
+    <div class="fixed bottom-4 left-1/2 -translate-x-1/2 text-white/70 font-bold text-xl tracking-widest" style="text-shadow: 0 1px 3px rgba(0,0,0,0.3);">
+        景大魔王
+    </div>
+
+    <!-- 4. 题目弹窗 (Modal) -->
+    <div id="question-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 opacity-0 hidden transition-opacity duration-300 z-50">
+        <div id="modal-content" class="bg-white rounded-2xl shadow-2xl p-8 max-w-md w-full transform scale-95 transition-transform duration-300">
+            <h3 class="text-2xl font-semibold text-center mb-6">What does <span id="question-word" class="text-purple-600 font-bold">...</span> mean?</h3>
+            <div id="options-container" class="flex flex-col space-y-3">
+                <!-- 选项按钮将由 JS 动态生成 -->
+            </div>
+        </div>
+    </div>
+    
+    <!-- 5. 提示信息 (Toast) -->
+    <div id="message-toast" class="fixed top-8 left-1/2 -translate-x-1/2 bg-red-500 text-white py-3 px-6 rounded-lg shadow-xl transform -translate-y-20 opacity-0 transition-all duration-300 z-50">
+        <span id="toast-text"></span>
+    </div>
+    
+    <!-- 6. 胜利弹窗 (Modal) -->
+    <div id="win-modal" class="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center p-4 opacity-0 hidden transition-opacity duration-300 z-40">
+        <div class="bg-white rounded-2xl shadow-2xl p-10 text-center transform scale-95 transition-transform duration-300">
+            <h2 id="win-text" class="text-4xl font-bold mb-6"></h2>
+            <p class="text-xl text-gray-600 mb-8">恭喜获胜！</p>
+            <button id="play-again-btn" class="bg-purple-600 hover:bg-purple-700 text-white font-bold py-3 px-8 rounded-lg shadow-lg transform transition hover:scale-105 duration-300 text-lg">
+                再玩一局
+            </button>
+        </div>
+    </div>
+
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            
+            // --- 状态变量 ---
+            const BOARD_SIZE = 15;
+            let board = []; // 15x15 数组, 0: empty, 1: Player A, 2: Player B
+            let wordsMap = []; // 15x15 数组, 存储每个位置的题目对象
+            let questionsPool = []; // 存储AI生成的题库
+            let currentPlayer = 1; // 1 for A (Pink), 2 for B (Purple)
+            let gameInProgress = false;
+            let incorrectAnswerLog = {}; // 记录本回合答错的格子, e.g., {'1_5_5': true} (玩家1在(5,5)答错)
+
+            // --- 备用题目库 (Hardcoded Fallback) ---
+            const sampleQuestions = [
+                { word: "你好", correct: "Hello", incorrect1: "Goodbye", incorrect2: "Thank you" },
+                { word: "谢谢", correct: "Thank you", incorrect1: "Please", incorrect2: "Sorry" },
+                { word: "再见", correct: "Goodbye", incorrect1: "Good morning", incorrect2: "You're welcome" },
+                { word: "是", correct: "Yes / To be", incorrect1: "No", incorrect2: "Maybe" },
+                { word: "不", correct: "No / Not", incorrect1: "Yes", incorrect2: "Eat" },
+                { word: "吃", correct: "To eat", incorrect1: "To drink", incorrect2: "To sleep" },
+                { word: "水", correct: "Water", incorrect1: "Fire", incorrect2: "Air" },
+                { word: "苹果", correct: "Apple", incorrect1: "Banana", incorrect2: "Orange" },
+                { word: "高兴", correct: "Happy", incorrect1: "Sad", incorrect2: "Tired" },
+                { word: "学习", correct: "To study / To learn", incorrect1: "To play", incorrect2: "To teach" }
+            ];
+
+            // --- AI API 配置 ---
+            const apiKey = ""; // Canvas 将自动提供
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+            // --- DOM 元素 ---
+            const setupScreen = document.getElementById('setup-screen');
+            const gameScreen = document.getElementById('game-screen');
+            const generateBtn = document.getElementById('generate-btn');
+            const btnText = document.getElementById('btn-text');
+            const loadingSpinner = document.getElementById('loading-spinner');
+            const wordsInput = document.getElementById('words-input');
+            const setupError = document.getElementById('setup-error');
+            const boardContainer = document.getElementById('intersection-container');
+            const turnText = document.getElementById('turn-text');
+            const questionModal = document.getElementById('question-modal');
+            const modalContent = document.getElementById('modal-content');
+            const questionWord = document.getElementById('question-word');
+            const optionsContainer = document.getElementById('options-container');
+            const messageToast = document.getElementById('message-toast');
+            const toastText = document.getElementById('toast-text');
+            const winModal = document.getElementById('win-modal');
+            const winText = document.getElementById('win-text');
+            const restartBtn = document.getElementById('restart-btn');
+            const playAgainBtn = document.getElementById('play-again-btn');
+
+            // --- Web Audio API ---
+            let audioCtx;
+            
+            function initAudio() {
+                try {
+                    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                } catch (e) {
+                    console.warn("Web Audio API is not supported in this browser");
+                }
+            }
+
+            // 播放不同类型的声音
+            function playSound(type) {
+                if (!audioCtx) return;
+                
+                const oscillator = audioCtx.createOscillator();
+                const gainNode = audioCtx.createGain();
+                oscillator.connect(gainNode);
+                gainNode.connect(audioCtx.destination);
+                
+                gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+                gainNode.gain.linearRampToValueAtTime(0.3, audioCtx.currentTime + 0.01);
+                
+                switch(type) {
+                    case 'place': // 落子
+                        oscillator.type = 'sine';
+                        oscillator.frequency.setValueAtTime(440, audioCtx.currentTime); // A4
+                        gainNode.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.2);
+                        break;
+                    case 'correct': // 答对
+                        oscillator.type = 'triangle';
+                        oscillator.frequency.setValueAtTime(523.25, audioCtx.currentTime); // C5
+                        oscillator.frequency.linearRampToValueAtTime(1046.50, audioCtx.currentTime + 0.15); // C6
+                        gainNode.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.15);
+                        break;
+                    case 'incorrect': // 答错
+                        oscillator.type = 'sawtooth';
+                        oscillator.frequency.setValueAtTime(164.81, audioCtx.currentTime); // E3
+                        gainNode.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.3);
+                        break;
+                    case 'win': // 胜利
+                        oscillator.type = 'sine';
+                        oscillator.frequency.setValueAtTime(523.25, audioCtx.currentTime); // C5
+                        oscillator.frequency.linearRampToValueAtTime(659.25, audioCtx.currentTime + 0.1); // E5
+                        oscillator.frequency.linearRampToValueAtTime(783.99, audioCtx.currentTime + 0.2); // G5
+                        gainNode.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.4);
+                        break;
+                }
+                
+                oscillator.start(audioCtx.currentTime);
+                oscillator.stop(audioCtx.currentTime + 0.5);
+            }
+
+            // 1. --- 设置阶段 (Setup Phase) ---
+
+            generateBtn.addEventListener('click', async () => {
+                // 确保 AudioContext 在用户交互后启动
+                if (!audioCtx) initAudio();
+                
+                const words = wordsInput.value.split('\n').map(w => w.trim()).filter(w => w.length > 0);
+                
+                if (words.length < 5) { // 至少需要几个词
+                    showError("请输入至少5个词语。");
+                    return;
+                }
+                
+                setLoading(true);
+                
+                try {
+                    const questions = await generateQuestions(words);
+                    if (questions && questions.length > 0) {
+                        questionsPool = questions;
+                        showError(""); // Clear any previous errors
+                    } else {
+                        // 如果 AI 返回空内容，也视为失败
+                        throw new Error("AI failed to generate content or returned empty data.");
+                    }
+                } catch (error) {
+                    console.error("AI API Error (Falling back to sample data):", error);
+                    
+                    // FALLBACK: Use hardcoded questions
+                    questionsPool = sampleQuestions;
+                    showError("AI API 请求失败 (可能是 403 权限错误). 已使用默认样本题目开始游戏。");
+                    
+                    // Do NOT re-throw the error, proceed to initialize game if we have fallback data
+                } finally {
+                    setLoading(false);
+
+                    // Check if we have any questions (either generated or sample)
+                    if (questionsPool.length === 0) {
+                        showError("无法生成或加载任何题目，请检查输入后重试。");
+                        return;
+                    }
+
+                    initializeGame();
+                    
+                    // 切换界面
+                    setupScreen.classList.add('opacity-0');
+                    setTimeout(() => {
+                        setupScreen.classList.add('hidden');
+                        gameScreen.classList.remove('hidden');
+                        gameScreen.classList.remove('opacity-0');
+                    }, 500);
+                }
+            });
+            
+            function setLoading(isLoading) {
+                if (isLoading) {
+                    generateBtn.disabled = true;
+                    btnText.classList.add('hidden');
+                    loadingSpinner.classList.remove('hidden');
+                } else {
+                    generateBtn.disabled = false;
+                    btnText.classList.remove('hidden');
+                    loadingSpinner.classList.add('hidden');
+                }
+            }
+
+            function showError(message) {
+                setupError.textContent = message;
+                if (message) {
+                    setupError.classList.remove('hidden');
+                } else {
+                    setupError.classList.add('hidden');
+                }
+            }
+
+            // --- 2. AI 题目生成 ---
+
+            async function generateQuestions(words) {
+                const systemPrompt = "You are a Chinese language teaching assistant. Your task is to create multiple-choice questions for beginner to intermediate Chinese learners. For each Chinese word provided by the user, generate one correct English translation and two plausible but incorrect English distractors. You must strictly follow the provided JSON schema and return a JSON array.";
+                const userQuery = "Please generate vocabulary questions for the following list of Chinese words:\n" + words.join("\n");
+
+                const schema = {
+                    type: "ARRAY",
+                    items: {
+                        type: "OBJECT",
+                        properties: {
+                            "word": { "type": "STRING" },
+                            "correct": { "type": "STRING" },
+                            "incorrect1": { "type": "STRING" },
+                            "incorrect2": { "type": "STRING" }
+                        },
+                        required: ["word", "correct", "incorrect1", "incorrect2"]
+                    }
+                };
+
+                const payload = {
+                    contents: [{ parts: [{ text: userQuery }] }],
+                    systemInstruction: { parts: [{ text: systemPrompt }] },
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        responseSchema: schema
+                    }
+                };
+                
+                // 调用带重试的 API
+                const response = await callGeminiAPI(payload);
+                if (!response.ok) {
+                    // 尝试解析错误详情
+                    let errorBody = "No error body.";
+                    try {
+                        errorBody = JSON.stringify(await response.json());
+                    } catch (e) {
+                        // 解析 JSON 失败
+                    }
+                    throw new Error(`AI API request failed with status ${response.status}. Body: ${errorBody}`);
+                }
+                
+                const result = await response.json();
+                
+                if (result.candidates && result.candidates[0].content && result.candidates[0].content.parts[0].text) {
+                    return JSON.parse(result.candidates[0].content.parts[0].text);
+                } else {
+                    // 如果 JSON 结构不正确或内容为空，则抛出错误
+                    throw new Error("Invalid response structure from AI API.");
+                }
+            }
+            
+            // 带指数退避的 Fetch
+            async function callGeminiAPI(payload, retries = 3, delay = 1000) {
+                try {
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    
+                    // 429 (Too Many Requests) or 5xx (Server Error) are retryable
+                    if (!response.ok && (response.status === 429 || response.status >= 500)) {
+                         throw new Error(`Retryable error: ${response.status}`);
+                    }
+                    
+                    return response; // 成功或不可重试的错误
+
+                } catch (error) {
+                    if (retries > 0) {
+                        console.log(`API call failed, retrying... ${retries} attempts left. Error: ${error.message}`);
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        return callGeminiAPI(payload, retries - 1, delay * 2); // 指数退避
+                    } else {
+                        throw error; // 达到最大重试次数
+                    }
+                }
+            }
+            
+            // --- 3. 游戏初始化 ---
+
+            function initializeGame() {
+                board = Array(BOARD_SIZE).fill(0).map(() => Array(BOARD_SIZE).fill(0));
+                wordsMap = Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null));
+                
+                // 随机将题库中的题目分配到棋盘的每个点
+                for (let y = 0; y < BOARD_SIZE; y++) {
+                    for (let x = 0; x < BOARD_SIZE; x++) {
+                        wordsMap[y][x] = questionsPool[Math.floor(Math.random() * questionsPool.length)];
+                    }
+                }
+                
+                currentPlayer = 1;
+                gameInProgress = true;
+                incorrectAnswerLog = {};
+                
+                updateTurnIndicator();
+                renderBoard();
+            }
+            
+            // --- 4. 游戏逻辑 (Gameplay) ---
+            
+            function renderBoard() {
+                boardContainer.innerHTML = ''; // 清空棋盘
+                // 重新生成 15x15 = 225 个交叉点
+                for (let y = 0; y < BOARD_SIZE; y++) {
+                    for (let x = 0; x < BOARD_SIZE; x++) {
+                        const cell = document.createElement('div');
+                        cell.className = 'intersection';
+                        cell.dataset.y = y;
+                        cell.dataset.x = x;
+                        
+                        if (board[y][x] !== 0) {
+                            const stone = document.createElement('div');
+                            stone.className = `stone player-${board[y][x]}`;
+                            cell.appendChild(stone);
+                            cell.style.cursor = 'not-allowed';
+                        }
+                        
+                        cell.addEventListener('click', () => handleCellClick(y, x));
+                        boardContainer.appendChild(cell);
+                    }
+                }
+            }
+
+            function handleCellClick(y, x) {
+                if (!gameInProgress || board[y][x] !== 0) {
+                    return; // 游戏结束或格子已被占据
+                }
+                
+                // 检查是否在本回合答错过这个格子
+                if (incorrectAnswerLog[`${currentPlayer}_${y}_${x}`]) {
+                    showToast("你刚刚答错了这道题，请选别的格子哦！", "warning");
+                    return;
+                }
+
+                // 获取题目
+                const question = wordsMap[y][x];
+                
+                // 1. 语音播放
+                speak(question.word);
+                
+                // 2. 弹出题目
+                showQuestionModal(question, y, x);
+            }
+
+            // 语音播放
+            function speak(text) {
+                if ('speechSynthesis' in window) {
+                    const utterance = new SpeechSynthesisUtterance(text);
+                    utterance.lang = 'zh-CN'; // 设为中文
+                    utterance.rate = 0.9;
+                    window.speechSynthesis.speak(utterance);
+                } else {
+                    console.warn("Speech Synthesis not supported.");
+                }
+            }
+
+            // 显示题目弹窗
+            function showQuestionModal(question, y, x) {
+                questionWord.textContent = question.word;
+                optionsContainer.innerHTML = '';
+                
+                const options = shuffleArray([question.correct, question.incorrect1, question.incorrect2]);
+                
+                options.forEach(optionText => {
+                    const button = document.createElement('button');
+                    button.className = "w-full bg-gray-100 hover:bg-purple-100 text-gray-800 font-semibold py-3 px-4 rounded-lg shadow transition duration-200";
+                    button.textContent = optionText;
+                    button.onclick = () => handleAnswer(optionText, question.correct, y, x);
+                    optionsContainer.appendChild(button);
+                });
+                
+                questionModal.classList.remove('hidden');
+                setTimeout(() => {
+                    questionModal.classList.remove('opacity-0');
+                    modalContent.classList.remove('scale-95');
+                }, 10);
+            }
+
+            // 处理答案
+            function handleAnswer(selectedAnswer, correctAnswer, y, x) {
+                // 关闭弹窗
+                questionModal.classList.add('opacity-0');
+                modalContent.classList.add('scale-95');
+                setTimeout(() => questionModal.classList.add('hidden'), 300);
+
+                if (selectedAnswer === correctAnswer) {
+                    // 答对
+                    playSound('correct');
+                    showToast("回答正确！", "success");
+                    placeStone(y, x);
+                    
+                    const winInfo = checkWin(y, x);
+                    if (winInfo.win) {
+                        handleWin(winInfo.winningStones);
+                    } else {
+                        switchPlayer();
+                    }
+                    
+                } else {
+                    // 答错
+                    playSound('incorrect');
+                    showToast(`答错了哦！正确答案是：${correctAnswer}`, "error");
+                    
+                    // 关键机制：记录本回合该玩家在此格的错误
+                    incorrectAnswerLog[`${currentPlayer}_${y}_${x}`] = true;
+                    
+                    // 注意：不切换玩家！玩家必须选择另一个格子
+                }
+            }
+            
+            // 落子
+            function placeStone(y, x) {
+                board[y][x] = currentPlayer;
+                playSound('place');
+                
+                // 更新 DOM
+                const cell = document.querySelector(`.intersection[data-y='${y}'][data-x='${x}']`);
+                if (cell) {
+                    const stone = document.createElement('div');
+                    stone.className = `stone player-${currentPlayer}`;
+                    cell.appendChild(stone);
+                    cell.style.cursor = 'not-allowed';
+                }
+            }
+            
+            // 切换玩家
+            function switchPlayer() {
+                currentPlayer = currentPlayer === 1 ? 2 : 1;
+                incorrectAnswerLog = {}; // 新回合，清空答错记录
+                updateTurnIndicator();
+            }
+
+            function updateTurnIndicator() {
+                if (currentPlayer === 1) {
+                    turnText.textContent = "A 队 (柔粉色)";
+                    turnText.className = "text-pink-600";
+                } else {
+                    turnText.textContent = "B 队 (淡紫色)";
+                    turnText.className = "text-purple-600";
+                }
+            }
+
+            // --- 5. 胜利判断 ---
+
+            function checkWin(y, x) {
+                const directions = [
+                    { dy: 0, dx: 1 },  // 水平
+                    { dy: 1, dx: 0 },  // 垂直
+                    { dy: 1, dx: 1 },  // 右下斜
+                    { dy: 1, dx: -1 } // 左下斜
+                ];
+                
+                for (const { dy, dx } of directions) {
+                    let count = 1;
+                    let winningStones = [{y, x}];
+
+                    // 检查一个方向
+                    for (let i = 1; i < 5; i++) {
+                        const ny = y + i * dy;
+                        const nx = x + i * dx;
+                        if (ny < 0 || ny >= BOARD_SIZE || nx < 0 || nx >= BOARD_SIZE || board[ny][nx] !== currentPlayer) {
+                            break;
+                        }
+                        count++;
+                        winningStones.push({y: ny, x: nx});
+                    }
+                    
+                    // 检查相反方向
+                    for (let i = 1; i < 5; i++) {
+                        const ny = y - i * dy;
+                        const nx = x - i * dx;
+                        if (ny < 0 || ny >= BOARD_SIZE || nx < 0 || nx >= BOARD_SIZE || board[ny][nx] !== currentPlayer) {
+                            break;
+                        }
+                        count++;
+                        winningStones.push({y: ny, x: nx});
+                    }
+                    
+                    if (count >= 5) {
+                        return { win: true, winningStones: winningStones };
+                    }
+                }
+                
+                return { win: false, winningStones: [] };
+            }
+
+            function handleWin(winningStones) {
+                gameInProgress = false;
+                playSound('win');
+
+                // 高亮获胜棋子
+                winningStones.forEach(({y, x}) => {
+                    const cell = document.querySelector(`.intersection[data-y='${y}'][data-x='${x}'] .stone`);
+                    if(cell) cell.classList.add('winning-stone');
+                });
+                
+                // 显示胜利弹窗
+                winText.textContent = ` ${currentPlayer === 1 ? 'A 队 (柔粉色)' : 'B 队 (淡紫色)'} 获胜！`;
+                winText.className = `text-4xl font-bold mb-6 ${currentPlayer === 1 ? 'text-pink-600' : 'text-purple-600'}`;
+                
+                setTimeout(() => {
+                    winModal.classList.remove('hidden');
+                    winModal.classList.remove('opacity-0');
+                    winModal.querySelector('div').classList.remove('scale-95');
+                }, 1000); // 延迟1秒显示
+            }
+
+            // --- 6. UI 工具函数 ---
+
+            function showToast(message, type = "info") {
+                toastText.textContent = message;
+                
+                // 重置样式
+                messageToast.classList.remove('bg-red-500', 'bg-green-500', 'bg-blue-500');
+                
+                if (type === 'error') {
+                    messageToast.classList.add('bg-red-500');
+                } else if (type === 'success') {
+                    messageToast.classList.add('bg-green-500');
+                } else {
+                    messageToast.classList.add('bg-blue-500'); // 'warning' or 'info'
+                }
+                
+                messageToast.classList.remove('opacity-0', '-translate-y-20');
+                
+                // 3秒后自动隐藏
+                setTimeout(() => {
+                    messageToast.classList.add('opacity-0', '-translate-y-20');
+                }, 3000);
+            }
+
+            // 数组乱序
+            function shuffleArray(array) {
+                for (let i = array.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [array[i], array[j]] = [array[j], array[i]];
+                }
+                return array;
+            }
+
+            // --- 7. 重置游戏 ---
+            
+            function resetGame() {
+                // 关闭胜利弹窗
+                winModal.classList.add('opacity-0');
+                winModal.querySelector('div').classList.add('scale-95');
+                setTimeout(() => winModal.classList.add('hidden'), 300);
+                
+                // 重新初始化游戏
+                initializeGame();
+            }
+
+            restartBtn.addEventListener('click', resetGame);
+            playAgainBtn.addEventListener('click', resetGame);
+
+        });
+    </script>
+</body>
+</html>
